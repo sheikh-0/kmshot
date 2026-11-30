@@ -49,11 +49,13 @@ Homebrew fetches the tagged source, builds `KMshot.app` and keeps it in
 `$(brew --prefix)/opt/kmshot/KMshot.app`. That path stays the same across upgrades.
 `kmshot-setup` then:
 
-1. links the app to `~/Applications/KMshot.app` so Spotlight and Launchpad find it,
+1. links the app to `~/Applications/KMshot.app` and registers it with macOS, so
+   Spotlight and Launchpad find it,
 2. pins it in the Dock, right after Screenshot if that's in your Dock, otherwise at the end,
-3. starts it at login with `brew services start kmshot`, and launches it now.
+3. starts it at login with `brew services`, and (re)starts it now.
 
-It's safe to run again; steps already done are skipped. Use `kmshot-setup --no-dock` or
+It's safe to run again, and you should rerun it after `brew upgrade`; steps already done
+are skipped. Use `kmshot-setup --no-dock` or
 `--no-login` to skip a step, and `kmshot-setup --undo` to reverse all three. Before each
 change to the Dock it saves a backup to `~/Library/Application Support/KMshot/`.
 Homebrew can't do these steps during `brew install`, because installs run in a sandbox
@@ -88,13 +90,13 @@ open ~/Applications/KMshot.app
 ### Option 3: Source tarball, no git
 
 ```bash
-curl -L https://github.com/sheikh-0/kmshot/archive/refs/tags/v1.0.1.tar.gz | tar xz
-cd kmshot-1.0.1
+curl -L https://github.com/sheikh-0/kmshot/archive/refs/tags/v1.0.2.tar.gz | tar xz
+cd kmshot-1.0.2
 ./build.sh --install
 open ~/Applications/KMshot.app
 ```
 
-Replace `v1.0.1` with any tag listed on the [tags page](https://github.com/sheikh-0/kmshot/tags).
+Replace `v1.0.2` with any tag listed on the [tags page](https://github.com/sheikh-0/kmshot/tags).
 
 ### Option 4: Copy a built app to another Mac
 
@@ -151,7 +153,7 @@ Homebrew builds always use ad-hoc signing.
 
 | Install method | How |
 |---|---|
-| Homebrew | `brew update && brew upgrade kmshot`. If you use the login service, also run `brew services restart kmshot` |
+| Homebrew | `brew update && brew upgrade kmshot && kmshot-setup`. Rerunning `kmshot-setup` registers the new build and restarts the running app |
 | Clone | `git pull && ./build.sh --install` (or `git checkout <tag>` first) |
 | Tarball | Download the new tag's tarball and repeat Option 3 |
 

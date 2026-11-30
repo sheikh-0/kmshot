@@ -83,21 +83,55 @@ export_dock() {
   cp "$tmp" "$BACKUP_DIR/dock-backup-$(date +%Y%m%d-%H%M%S).plist"
 }
 
-pin_to_dock() {
+# Restarts the Dock so it reloads its preferences. SIGKILL, not SIGTERM: on a
+# normal quit the Dock may save its in-memory tile list, overwriting the change
+# we just wrote. launchd relaunches it immediately. Then wait for it to settle.
+restart_dock() {
+  local old new tries=0
+  old=$(pgrep -x Dock || true)
+  killall -KILL Dock
+  while (( tries < 50 )); do
+    new=$(pgrep -x Dock || true)
+    [[ -n "$new" && "$new" != "$old" ]] && break
+    sleep 0.1; tries=$((tries + 1))
+  done
+  sleep 2
+}
+
+dock_has_kmshot() {
+  local tmp found
+  tmp=$(mktemp -t kmshot-dock)
+  defaults export "$DOCK_DOMAIN" "$tmp"
+  found=$(dock_kmshot_indices "$tmp")
+  rm -f "$tmp"
+  [[ -n "$found" ]]
+}
+
+insert_dock_tile() {
   local tmp index url
   tmp=$(mktemp -t kmshot-dock)
   export_dock "$tmp"
-  if [[ -n "$(dock_kmshot_indices "$tmp")" ]]; then
-    log "Already in the Dock"
-    rm -f "$tmp"; return
-  fi
   index=$(dock_index_after_screenshot "$tmp")
   url=$(file_url "$LINK")
   plutil -insert "persistent-apps.$index" -xml "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$url</string><key>_CFURLStringType</key><integer>15</integer></dict><key>file-label</key><string>KMshot</string></dict><key>tile-type</key><string>file-tile</string></dict>" "$tmp"
   defaults import "$DOCK_DOMAIN" "$tmp"
-  killall Dock
   rm -f "$tmp"
-  log "Pinned to the Dock (Dock settings backed up to $BACKUP_DIR)"
+  restart_dock
+}
+
+pin_to_dock() {
+  local attempt
+  if dock_has_kmshot; then log "Already in the Dock"; return; fi
+  for attempt in 1 2 3; do                     # retry if the Dock overwrote the change
+    insert_dock_tile
+    dock_has_kmshot && break
+    [[ "$attempt" -lt 3 ]] && sleep 1
+  done
+  if dock_has_kmshot; then
+    log "Pinned to the Dock (Dock settings backed up to $BACKUP_DIR)"
+  else
+    warn "the Dock didn't keep the new tile; drag $LINK to the Dock instead"
+  fi
 }
 
 unpin_from_dock() {
@@ -111,9 +145,9 @@ unpin_from_dock() {
   fi
   for i in $indices; do plutil -remove "persistent-apps.$i" "$tmp"; done
   defaults import "$DOCK_DOMAIN" "$tmp"
-  killall Dock
   rm -f "$tmp"
-  log "Removed from the Dock"
+  restart_dock
+  if dock_has_kmshot; then warn "the Dock kept a KMshot tile; remove it by dragging it out"; else log "Removed from the Dock"; fi
 }
 
 link_app() {
@@ -125,12 +159,29 @@ link_app() {
   fi
   ln -sfn "$app" "$LINK"
   log "Linked $LINK -> $app"
+  register_app "$app"
+}
+
+# LaunchServices doesn't scan Homebrew's prefix, and the Dock silently drops
+# tiles for apps LaunchServices doesn't know, so register the app explicitly.
+register_app() {
+  local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  local real
+  real=$(cd -P "$1" && pwd)        # the Dock resolves links, so register the real bundle path
+  if [[ -x "$lsregister" ]]; then
+    "$lsregister" -f "$real" || warn "couldn't register $real with LaunchServices"
+  else
+    warn "lsregister not found; open KMshot once so macOS registers it"
+  fi
 }
 
 start_login_service() {
   have_brew || { warn "Homebrew not found; add KMshot under System Settings > General > Login Items"; return; }
-  brew services start kmshot >/dev/null
-  log "Starts at login (brew services); running now in the menu bar"
+  # Quit any running copy first (after `brew upgrade` it's the old build), so the
+  # freshly started one isn't turned away by the single-instance check.
+  pkill -x KMshot 2>/dev/null && sleep 0.5 || true
+  brew services restart kmshot >/dev/null
+  log "Starts at login (brew services); (re)started now in the menu bar"
 }
 
 setup() {
