@@ -42,22 +42,29 @@ An app built on the Mac it runs on is not blocked, so every method below builds 
 ### Option 1: Homebrew (recommended)
 
 ```bash
-brew install sheikh-0/tap/kmshot
+brew install sheikh-0/tap/kmshot && kmshot-setup
 ```
 
-That's the whole install. Homebrew fetches the tagged source, builds `KMshot.app` and
-keeps it in `$(brew --prefix)/opt/kmshot/KMshot.app`. That path stays the same across
-upgrades. Optional extras:
+Homebrew fetches the tagged source, builds `KMshot.app` and keeps it in
+`$(brew --prefix)/opt/kmshot/KMshot.app`. That path stays the same across upgrades.
+`kmshot-setup` then:
+
+1. links the app to `~/Applications/KMshot.app` so Spotlight and Launchpad find it,
+2. pins it in the Dock, right after Screenshot if that's in your Dock, otherwise at the end,
+3. starts it at login with `brew services start kmshot`, and launches it now.
+
+It's safe to run again; steps already done are skipped. Use `kmshot-setup --no-dock` or
+`--no-login` to skip a step, and `kmshot-setup --undo` to reverse all three. Before each
+change to the Dock it saves a backup to `~/Library/Application Support/KMshot/`.
+Homebrew can't do these steps during `brew install`, because installs run in a sandbox
+and never start services on their own, so they're a separate command.
+
+To do the same steps by hand:
 
 ```bash
-# Start at login, quietly, in the menu bar
-brew services start kmshot
-
-# Make it visible to Spotlight / Launchpad, and draggable to the Dock
 ln -sfn "$(brew --prefix)/opt/kmshot/KMshot.app" ~/Applications/KMshot.app
-
-# Launch it now
-open "$(brew --prefix)/opt/kmshot/KMshot.app"
+brew services start kmshot
+# then drag ~/Applications/KMshot.app to the Dock
 ```
 
 If you tap first (`brew tap sheikh-0/tap`, then `brew install kmshot`), recent Homebrew
@@ -81,13 +88,13 @@ open ~/Applications/KMshot.app
 ### Option 3: Source tarball, no git
 
 ```bash
-curl -L https://github.com/sheikh-0/kmshot/archive/refs/tags/v1.0.0.tar.gz | tar xz
-cd kmshot-1.0.0
+curl -L https://github.com/sheikh-0/kmshot/archive/refs/tags/v1.0.1.tar.gz | tar xz
+cd kmshot-1.0.1
 ./build.sh --install
 open ~/Applications/KMshot.app
 ```
 
-Replace `v1.0.0` with any tag listed on the [tags page](https://github.com/sheikh-0/kmshot/tags).
+Replace `v1.0.1` with any tag listed on the [tags page](https://github.com/sheikh-0/kmshot/tags).
 
 ### Option 4: Copy a built app to another Mac
 
@@ -108,16 +115,17 @@ Copies made with `cp`/`rsync` over SSH or from a USB disk usually aren't quarant
 under **System Settings → Privacy & Security → Screen & System Audio Recording**, then
 quit KMshot (menu-bar icon → *Quit KMshot*) and launch it again.
 
-**2. Put it in the Dock (optional).** Drag `KMshot.app` from `~/Applications` to the Dock.
-For Homebrew installs, create the `~/Applications` link from Option 1 first. Clicking the
-Dock icon starts a capture, like macOS's Screenshot app. Clicking it again while it's
-running starts another.
+**2. Put it in the Dock (optional).** For Homebrew installs, `kmshot-setup` already did
+this. Otherwise, drag `KMshot.app` from `~/Applications` to the Dock. Clicking the Dock
+icon starts a capture, like macOS's Screenshot app. Clicking it again while it's running
+starts another.
 
-**3. Start at login (optional).** Pick one of these:
+**3. Start at login (optional).** For Homebrew installs, `kmshot-setup` already did this.
+Otherwise, pick one of these:
 
 | Install method | How |
 |---|---|
-| Homebrew | `brew services start kmshot` |
+| Homebrew | `brew services start kmshot` (done by `kmshot-setup`) |
 | Any | System Settings → General → **Login Items** → **+** → choose `KMshot.app` |
 | Any, from Terminal | `osascript -e 'tell application "System Events" to make login item at end with properties {path:"'"$HOME"'/Applications/KMshot.app", hidden:false}'` |
 
@@ -153,10 +161,9 @@ Unless you sign with a stable identity, grant Screen Recording again after updat
 
 ```bash
 # Homebrew
-brew services stop kmshot        # only if you started the service
+kmshot-setup --undo              # stops the login service, unpins from the Dock, removes the link
 brew uninstall kmshot
 brew untap sheikh-0/tap          # optional
-rm -f ~/Applications/KMshot.app  # the link, if you made one
 
 # Clone / tarball / copied app
 pkill -x KMshot; rm -rf ~/Applications/KMshot.app

@@ -15,6 +15,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var activationObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // `brew services` execs the binary directly, bypassing LaunchServices'
+        // single-instance handling; a second copy would fight over the hotkey.
+        if Self.anotherInstanceIsRunning() {
+            NSLog("KMshot: another instance is already running; exiting")
+            NSApp.terminate(nil)
+            return
+        }
         let quietLaunch = Self.launchedAsLoginItem() || CommandLine.arguments.contains(Config.quietLaunchFlag)
         NSApp.mainMenu = makeMainMenu()
         statusItem = makeStatusItem()
@@ -37,6 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         startCapture()
         return false
+    }
+
+    private static func anotherInstanceIsRunning() -> Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .contains { $0.processIdentifier != ownPID && !$0.isTerminated }
     }
 
     private static func launchedAsLoginItem() -> Bool {

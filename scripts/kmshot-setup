@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# kmshot-setup — one-time desktop integration for a Homebrew-installed KMshot:
+#   1. link the app into ~/Applications (Spotlight / Launchpad)
+#   2. pin it in the Dock (after Screenshot if present, else at the end)
+#   3. start it at login via `brew services`
+# Usage: kmshot-setup [--no-dock] [--no-login] [--undo] [--help]
+set -euo pipefail
+
+LINK="$HOME/Applications/KMshot.app"
+BUNDLE_ID="io.github.sheikh-0.kmshot"
+DOCK_DOMAIN="com.apple.dock"
+BACKUP_DIR="$HOME/Library/Application Support/KMshot"
+
+usage() {
+  sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+  cat <<'EOF'
+
+Options:
+  --no-dock   skip pinning to the Dock
+  --no-login  skip starting at login
+  --undo      stop the login service, unpin from the Dock, remove the link
+  --help      show this help
+Environment:
+  KMSHOT_APP  path to KMshot.app (default: $(brew --prefix)/opt/kmshot/KMshot.app)
+EOF
+}
+
+log() { printf '==> %s\n' "$*"; }
+warn() { printf 'Warning: %s\n' "$*" >&2; }
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+have_brew() { command -v brew >/dev/null 2>&1; }
+
+resolve_app() {
+  if [[ -n "${KMSHOT_APP:-}" ]]; then
+    printf '%s\n' "$KMSHOT_APP"
+  elif have_brew; then
+    printf '%s/opt/kmshot/KMshot.app\n' "$(brew --prefix)"
+  else
+    die "Homebrew not found; set KMSHOT_APP=/path/to/KMshot.app"
+  fi
+}
+
+# file:// URL for the Dock, percent-encoding the characters that occur in paths.
+file_url() {
+  local encoded
+  encoded=$(printf '%s' "$1" | sed -e 's/%/%25/g' -e 's/ /%20/g' -e 's/#/%23/g')
+  printf 'file://%s/\n' "$encoded"
+}
+
+dock_field() {   # dock_field <plist> <index> <keypath under tile-data>
+  plutil -extract "persistent-apps.$2.tile-data.$3" raw -o - "$1" 2>/dev/null || true
+}
+
+# Prints the indices of persistent Dock tiles that are KMshot. The Dock rewrites
+# URLs (drops the trailing slash) and adds the bundle id, so match on either.
+dock_kmshot_indices() {
+  local plist=$1 i=0 url bundle
+  while plutil -extract "persistent-apps.$i" raw -o - "$plist" >/dev/null 2>&1; do
+    url=$(dock_field "$plist" "$i" "file-data._CFURLString")
+    bundle=$(dock_field "$plist" "$i" "bundle-identifier")
+    if [[ "$bundle" == "$BUNDLE_ID" || "$url" == */KMshot.app || "$url" == */KMshot.app/ ]]; then
+      printf '%s\n' "$i"
+    fi
+    i=$((i + 1))
+  done
+}
+
+dock_index_after_screenshot() {
+  local plist=$1 i=0 label
+  while plutil -extract "persistent-apps.$i" raw -o - "$plist" >/dev/null 2>&1; do
+    label=$(dock_field "$plist" "$i" "file-label")
+    if [[ "$label" == "Screenshot" ]]; then printf '%s\n' $((i + 1)); return; fi
+    i=$((i + 1))
+  done
+  printf '%s\n' "$i"     # end of the list
+}
+
+export_dock() {
+  local tmp=$1
+  defaults export "$DOCK_DOMAIN" "$tmp"
+  mkdir -p "$BACKUP_DIR"
+  cp "$tmp" "$BACKUP_DIR/dock-backup-$(date +%Y%m%d-%H%M%S).plist"
+}
+
+pin_to_dock() {
+  local tmp index url
+  tmp=$(mktemp -t kmshot-dock)
+  export_dock "$tmp"
+  if [[ -n "$(dock_kmshot_indices "$tmp")" ]]; then
+    log "Already in the Dock"
+    rm -f "$tmp"; return
+  fi
+  index=$(dock_index_after_screenshot "$tmp")
+  url=$(file_url "$LINK")
+  plutil -insert "persistent-apps.$index" -xml "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$url</string><key>_CFURLStringType</key><integer>15</integer></dict><key>file-label</key><string>KMshot</string></dict><key>tile-type</key><string>file-tile</string></dict>" "$tmp"
+  defaults import "$DOCK_DOMAIN" "$tmp"
+  killall Dock
+  rm -f "$tmp"
+  log "Pinned to the Dock (Dock settings backed up to $BACKUP_DIR)"
+}
+
+unpin_from_dock() {
+  local tmp indices i
+  tmp=$(mktemp -t kmshot-dock)
+  export_dock "$tmp"
+  indices=$(dock_kmshot_indices "$tmp" | sort -rn)     # remove from the end so indices stay valid
+  if [[ -z "$indices" ]]; then
+    log "Not in the Dock"
+    rm -f "$tmp"; return
+  fi
+  for i in $indices; do plutil -remove "persistent-apps.$i" "$tmp"; done
+  defaults import "$DOCK_DOMAIN" "$tmp"
+  killall Dock
+  rm -f "$tmp"
+  log "Removed from the Dock"
+}
+
+link_app() {
+  local app=$1
+  mkdir -p "$HOME/Applications"
+  if [[ -e "$LINK" && ! -L "$LINK" ]]; then
+    warn "$LINK is a real app (not a link); leaving it in place"
+    return
+  fi
+  ln -sfn "$app" "$LINK"
+  log "Linked $LINK -> $app"
+}
+
+start_login_service() {
+  have_brew || { warn "Homebrew not found; add KMshot under System Settings > General > Login Items"; return; }
+  brew services start kmshot >/dev/null
+  log "Starts at login (brew services); running now in the menu bar"
+}
+
+setup() {
+  local dock=$1 login=$2 app
+  app=$(resolve_app)
+  [[ -d "$app" ]] || die "KMshot.app not found at $app (install it: brew install sheikh-0/tap/kmshot)"
+  link_app "$app"
+  [[ "$dock" == 1 ]] && pin_to_dock
+  [[ "$login" == 1 ]] && start_login_service
+  log "Done. Click KMshot in the Dock or press ⌘⇧2 to capture."
+  log "The first capture asks for Screen Recording permission; grant it, then quit and relaunch KMshot."
+}
+
+undo() {
+  if have_brew; then brew services stop kmshot >/dev/null 2>&1 && log "Login service stopped" || true; fi
+  unpin_from_dock
+  if [[ -L "$LINK" ]]; then rm -f "$LINK"; log "Removed $LINK"; fi
+}
+
+main() {
+  local dock=1 login=1 mode=setup
+  for arg in "$@"; do
+    case "$arg" in
+      --no-dock) dock=0 ;;
+      --no-login) login=0 ;;
+      --undo) mode=undo ;;
+      -h|--help) usage; exit 0 ;;
+      *) usage >&2; die "unknown option: $arg" ;;
+    esac
+  done
+  if [[ "$mode" == undo ]]; then undo; else setup "$dock" "$login"; fi
+}
+
+main "$@"
