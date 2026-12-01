@@ -103,13 +103,13 @@ open ~/Applications/KMshot.app
 ### Option 3: Source tarball, no git
 
 ```bash
-curl -L https://github.com/sheikh-0/kmshot/archive/refs/tags/v2.0.0.tar.gz | tar xz
+curl -L https://github.com/sheikh-0/kmshot/archive/refs/tags/v2.0.1.tar.gz | tar xz
 cd kmshot-2.0.0
 ./build.sh --install
 open ~/Applications/KMshot.app
 ```
 
-Replace `v2.0.0` with any tag listed on the [tags page](https://github.com/sheikh-0/kmshot/tags).
+Replace `v2.0.1` with any tag listed on the [tags page](https://github.com/sheikh-0/kmshot/tags).
 
 ### Option 4: Copy a built app to another Mac
 
@@ -241,6 +241,28 @@ to change them.
 KMshot has no network code, telemetry or accounts. Screenshots exist only in memory and
 on your clipboard. Recordings are written to a temporary file while you edit, then saved
 only to the folder you chose; discarded recordings are deleted.
+
+## Security
+
+- **No third-party code.** KMshot uses only Apple's system frameworks (AppKit,
+  ScreenCaptureKit, AVFoundation, VideoToolbox, ImageIO, Carbon hotkeys). There are no
+  packages, libraries or downloads at build or run time, so there are no dependencies to
+  track for vulnerabilities. Apple patches the frameworks through macOS updates.
+- **No network access.** No networking code, no telemetry, no update checks, no
+  accounts. The only link it opens is System Settings, for the permission prompt.
+- **Nothing exposed to other apps.** It registers no URL schemes, file types, services
+  or AppleScript support. It never reads the clipboard; it only writes your capture to it.
+- **Private temporary files.** While you edit, a recording lives in your per-user
+  temporary folder, which other users on the Mac can't read. It is deleted when you save
+  or discard, or at the next launch if KMshot crashed.
+- **Hardened runtime.** The app is signed with the hardened runtime, so other software
+  can't inject code into it to borrow its Screen Recording permission. The signature is
+  ad hoc, not an Apple Developer ID, which is why macOS asks for the permission again
+  after each upgrade.
+- **Verified builds.** The Homebrew formula builds from the tagged source archive and
+  checks it against a pinned SHA-256. `kmshot-setup` needs no `sudo` and only creates or
+  removes its own symlink and Dock entry.
+- **About 3,500 lines of Swift**, small enough to read before you run it.
 
 ## Support
 

@@ -83,7 +83,6 @@ enum VideoExporter {
 
     static func export(source: URL, to destination: URL, format: VideoFormat, pointSize: CGSize,
                        items: [TimedAnnotation], progress: @escaping Progress) async throws {
-        try? FileManager.default.removeItem(at: destination)
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw ExportError.noVideoTrack

@@ -22,7 +22,7 @@ if [[ ! -f Resources/AppIcon.icns ]]; then
   mkdir -p Resources && iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-codesign --force --sign "${KMSHOT_SIGN_IDENTITY:--}" "$APP"
+codesign --force --options runtime --sign "${KMSHOT_SIGN_IDENTITY:--}" "$APP"
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
