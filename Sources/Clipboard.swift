@@ -21,3 +21,13 @@ enum Clipboard {
         return wrotePNG
     }
 }
+
+extension Clipboard {
+    /// Puts a file on the pasteboard the way Finder's Copy does, so it pastes
+    /// as an attachment in Slack, Mail, Messages, or as a file in Finder.
+    static func copyFile(_ url: URL) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
+    }
+}

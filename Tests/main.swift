@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import Carbon.HIToolbox
 
 // Minimal assert-based tests (Command Line Tools ship no XCTest).
 // Run via ./test.sh; optional arg = path for the rendered sample PNG.
@@ -94,6 +96,135 @@ if let out = AnnotationRenderer.compose(base: base, pointSize: pointSize, annota
     }
 } else { check(false, "compose returned nil") }
 check(AnnotationRenderer.compose(base: base, pointSize: .zero, annotations: []) == nil, "zero point size rejected")
+
+// MARK: Shortcut / Settings / file names
+check(Shortcut.symbols(for: UInt32(cmdKey | shiftKey | optionKey | controlKey)) == "⌃⌥⇧⌘", "modifier order is ⌃⌥⇧⌘")
+check(Config.defaultScreenshotShortcut.display == "⇧⌘2", "screenshot default ⇧⌘2")
+check(Config.defaultRecordingShortcut.display == "⇧⌘1", "recording default ⇧⌘1")
+check(Config.defaultScreenshotShortcut != Config.defaultRecordingShortcut, "defaults differ")
+check(!Shortcut(keyCode: 18, modifiers: UInt32(shiftKey), key: "1").isUsableGlobally, "shift-only shortcut rejected")
+check(Shortcut.carbonModifiers([.command, .option]) == UInt32(cmdKey | optionKey), "NSEvent flags -> Carbon")
+check(Shortcut.keyName(keyCode: kVK_F5, characters: nil) == "F5", "function keys are named")
+check(Shortcut.keyName(keyCode: kVK_ANSI_R, characters: "r") == "R", "letters uppercased")
+check(Shortcut.keyName(keyCode: 999, characters: "\u{1b}") == nil, "control characters rejected")
+check(Settings.clampDelay(-3) == 0 && Settings.clampDelay(99) == Config.maxCaptureDelay && Settings.clampDelay(7) == 7,
+      "delay clamped to 0...max")
+var cal = Calendar(identifier: .gregorian); cal.timeZone = .current
+let date = cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 9, minute: 5, second: 3))!
+check(RecordingFiles.baseName(for: date) == "KMshot 2026-12-01 at 09.05.03", "Screenshot.app-style name")
+let folder = URL(fileURLWithPath: "/tmp/x", isDirectory: true)
+let taken: Set<String> = ["/tmp/x/a.gif", "/tmp/x/a (2).gif"]
+check(RecordingFiles.uniqueURL(in: folder, baseName: "a", fileExtension: "gif", exists: { taken.contains($0.path) }).path
+      == "/tmp/x/a (3).gif", "picks the first free name")
+
+// MARK: Geometry (video / timeline)
+check(Geometry.evenPixelSize(points: CGSize(width: 100.5, height: 51), scale: 2, maxDimension: 4000)
+      == CGSize(width: 200, height: 102), "even pixel size")
+check(Geometry.evenPixelSize(points: CGSize(width: 3000, height: 1000), scale: 2, maxDimension: 3000)
+      == CGSize(width: 3000, height: 1000), "capped to max dimension, aspect kept")
+let track = CGRect(x: 10, y: 0, width: 100, height: 10)
+check(Geometry.timelineTime(x: 60, track: track, duration: 8) == 4, "x -> time")
+check(Geometry.timelineTime(x: -50, track: track, duration: 8) == 0, "x clamped left")
+check(Geometry.timelineX(time: 2, track: track, duration: 8) == 35, "time -> x")
+let span = Geometry.clampSpan(start: 4.95, end: 4.96, duration: 5, minLength: 0.1)
+check(approx(span.start, 4.9) && approx(span.end, 5), "span kept inside duration with min length, got \(span)")
+check(Geometry.clampSpan(start: -1, end: 2, duration: 5, minLength: 0.1) == (0, 2), "negative start clamped")
+
+// MARK: TimedAnnotation / GifPlanner
+let timed = [TimedAnnotation(annotation: .text("a", origin: .zero), start: 1, end: 2),
+             TimedAnnotation(annotation: .text("b", origin: .zero), start: 1.5, end: 3)]
+check(TimedAnnotation.visibleIndices(timed, at: 0.5) == [], "none visible before start")
+check(TimedAnnotation.visibleIndices(timed, at: 1.75) == [0, 1], "overlapping spans")
+check(TimedAnnotation.visibleIndices(timed, at: 2.5) == [1], "first ended")
+let plan = GifPlanner.plan(frameTimes: [0, 0.5], duration: 1, fps: 4) { $0 >= 0.75 ? [0] : [] }
+check(plan.count == 3, "static frames merge, annotation change splits, got \(plan)")
+if plan.count == 3 {
+    check(plan[0].sourceTime == 0 && approx(plan[0].delay, 0.5), "first frame held 0.5 s")
+    check(plan[1].sourceTime == 0.5 && approx(plan[1].delay, 0.25), "second frame until annotation")
+    check(plan[2].sourceTime == 0.5 && plan[2].time == 0.75, "annotated tail")
+}
+check(GifPlanner.plan(frameTimes: [], duration: 1, fps: 12) { _ in [] }.isEmpty, "no frames -> empty plan")
+check(approx(GifPlanner.plan(frameTimes: [0.2], duration: 1, fps: 10) { _ in [] }.map(\.delay).reduce(0, +), 1),
+      "delays add up to the duration")
+
+check(VideoExporter.annotationChangeTimes(timed, duration: 2.5).count == 3, "change times inside duration only")
+check(VideoExporter.annotationChangeTimes(timed, duration: 2.5).first == 1, "first change at first start")
+
+// MARK: VideoExporter (synthetic recording -> MP4 + GIF)
+let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("kmshot-tests-\(UUID().uuidString)")
+try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: tmp) }
+
+/// Like a real recording: session starts at a large host-clock time, and frames arrive only on change.
+func makeRecording(_ url: URL, width: Int, height: Int, frames: [(time: Double, gray: UInt8)], end: Double) async throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: VideoSettings.h264(width: width, height: height, fps: 30))
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height])
+    writer.add(input)
+    writer.startWriting()
+    let origin = 5000.0
+    writer.startSession(atSourceTime: CMTime(seconds: origin, preferredTimescale: 600))
+    for frame in frames {
+        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+        CVPixelBufferLockBaseAddress(buffer!, [])
+        memset(CVPixelBufferGetBaseAddress(buffer!), Int32(frame.gray), CVPixelBufferGetDataSize(buffer!))
+        CVPixelBufferUnlockBaseAddress(buffer!, [])
+        adaptor.append(buffer!, withPresentationTime: CMTime(seconds: origin + frame.time, preferredTimescale: 600))
+    }
+    input.markAsFinished()
+    writer.endSession(atSourceTime: CMTime(seconds: origin + end, preferredTimescale: 600))
+    await writer.finishWriting()
+}
+
+func frame(_ url: URL, at seconds: Double) async throws -> CGImage {
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    return try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+}
+
+func isRed(_ p: (r: UInt8, g: UInt8, b: UInt8)) -> Bool { p.r > 150 && p.g < 100 && p.b < 100 }
+
+let source = tmp.appendingPathComponent("raw.mov")
+try await makeRecording(source, width: 128, height: 96, frames: [(0, 200), (0.5, 120)], end: 1.0)
+let arrowItems = [TimedAnnotation(annotation: .arrow(from: CGPoint(x: 5, y: 24), to: CGPoint(x: 55, y: 24)),
+                                  start: 0.75, end: 1.0)]
+let videoPoints = CGSize(width: 64, height: 48)                      // recorded at 2x
+
+let mp4 = tmp.appendingPathComponent("out.mp4")
+try await VideoExporter.export(source: source, to: mp4, format: .mp4, pointSize: videoPoints, items: arrowItems) { _ in }
+let mp4Asset = AVURLAsset(url: mp4)
+let mp4Duration = try await mp4Asset.load(.duration).seconds
+check(abs(mp4Duration - 1.0) < 0.05, "MP4 keeps the recording's length, got \(mp4Duration)")
+let mp4Size = try await mp4Asset.loadTracks(withMediaType: .video).first!.load(.naturalSize)
+check(mp4Size == CGSize(width: 128, height: 96), "MP4 keeps full pixel size, got \(mp4Size)")
+check(!isRed(pixel(try await frame(mp4, at: 0.6), x: 40, yFromBottom: 48)), "MP4: no arrow before its start")
+check(isRed(pixel(try await frame(mp4, at: 0.9), x: 40, yFromBottom: 48)), "MP4: arrow burnt in after its start")
+
+let gifURL = tmp.appendingPathComponent("out.gif")
+try await VideoExporter.export(source: source, to: gifURL, format: .gif, pointSize: videoPoints, items: arrowItems) { _ in }
+if let gifSource = CGImageSourceCreateWithURL(gifURL as CFURL, nil) {
+    let count = CGImageSourceGetCount(gifSource)
+    check(count == 3, "GIF merges static frames: expected 3, got \(count)")
+    if count == 3, let first = CGImageSourceCreateImageAtIndex(gifSource, 0, nil),
+       let last = CGImageSourceCreateImageAtIndex(gifSource, 2, nil) {
+        check(first.width == 64 && first.height == 48, "GIF saved at 1x, got \(first.width)x\(first.height)")
+        check(!isRed(pixel(first, x: 20, yFromBottom: 24)), "GIF: first frame unannotated")
+        check(isRed(pixel(last, x: 20, yFromBottom: 24)), "GIF: last frame has the arrow")
+        let props = CGImageSourceCopyPropertiesAtIndex(gifSource, 0, nil) as? [CFString: Any]
+        let gifDict = props?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        let delay = gifDict?[kCGImagePropertyGIFUnclampedDelayTime] as? Double ?? 0
+        check(abs(delay - 0.5) < 0.02, "GIF: first frame held ~0.5 s, got \(delay)")
+    }
+} else { check(false, "GIF not readable") }
+
+let mov = tmp.appendingPathComponent("out.mov")
+try await VideoExporter.export(source: source, to: mov, format: .mov, pointSize: videoPoints, items: []) { _ in }
+check(FileManager.default.fileExists(atPath: mov.path), "MOV written")
 
 print(failures == 0 ? "All tests passed" : "\(failures) test(s) FAILED")
 exit(failures == 0 ? 0 : 1)

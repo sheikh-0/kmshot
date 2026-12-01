@@ -18,6 +18,26 @@ enum Annotation: Equatable {
     }
 }
 
+/// An annotation shown during [start, end] seconds of a recording. Screenshot
+/// annotations use 0...infinity.
+struct TimedAnnotation: Equatable {
+    var annotation: Annotation
+    var start: Double
+    var end: Double
+
+    /// Small tolerance so an annotation drawn on a frame shows on that frame
+    /// despite float rounding between player and file timestamps.
+    static let tolerance = 0.002
+
+    func isVisible(at time: Double) -> Bool {
+        time >= start - Self.tolerance && time <= end + Self.tolerance
+    }
+
+    static func visibleIndices(_ items: [TimedAnnotation], at time: Double) -> [Int] {
+        items.indices.filter { items[$0].isVisible(at: time) }
+    }
+}
+
 enum AnnotationRenderer {
     static let font = NSFont.systemFont(ofSize: Config.fontSize, weight: .heavy)
 
@@ -46,16 +66,45 @@ enum AnnotationRenderer {
         }
     }
 
+    /// Approximate area an annotation covers, in image points.
+    static func bounds(of annotation: Annotation) -> CGRect {
+        switch annotation {
+        case let .arrow(from, to):
+            let points = Geometry.arrowPolygon(from: from, to: to, shaftWidth: Config.arrowShaftWidth,
+                                               headLength: Config.arrowHeadLength,
+                                               headWidth: Config.arrowHeadWidth) ?? [from, to]
+            return Geometry.boundingBox(points)
+        case let .stroke(points):
+            return Geometry.boundingBox(points).insetBy(dx: -Config.penWidth, dy: -Config.penWidth)
+        case let .text(string, origin):
+            return CGRect(origin: origin, size: NSAttributedString(string: string, attributes: textAttributes).size())
+        }
+    }
+
     /// Base image + annotations at the image's full pixel resolution.
     static func compose(base: CGImage, pointSize: CGSize, annotations: [Annotation]) -> CGImage? {
-        guard pointSize.width > 0, pointSize.height > 0 else { return nil }
         let space = base.colorSpace.flatMap { $0.supportsOutput ? $0 : nil }
-            ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let ctx = CGContext(data: nil, width: base.width, height: base.height,
+        return render(width: base.width, height: base.height, pointSize: pointSize, space: space,
+                      background: base, annotations: annotations)
+    }
+
+    /// Annotations alone on a transparent canvas of `pixelSize`, for drawing over video frames.
+    static func overlay(pixelSize: CGSize, pointSize: CGSize, annotations: [Annotation]) -> CGImage? {
+        render(width: Int(pixelSize.width), height: Int(pixelSize.height), pointSize: pointSize,
+               space: nil, background: nil, annotations: annotations)
+    }
+
+    // MARK: - Private
+
+    private static func render(width: Int, height: Int, pointSize: CGSize, space: CGColorSpace?,
+                               background: CGImage?, annotations: [Annotation]) -> CGImage? {
+        guard pointSize.width > 0, pointSize.height > 0, width > 0, height > 0 else { return nil }
+        let space = space ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: width, height: height,
                                   bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
-        ctx.scaleBy(x: CGFloat(base.width) / pointSize.width, y: CGFloat(base.height) / pointSize.height)
+        if let background { ctx.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height)) }
+        ctx.scaleBy(x: CGFloat(width) / pointSize.width, y: CGFloat(height) / pointSize.height)
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
@@ -63,8 +112,6 @@ enum AnnotationRenderer {
         NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
     }
-
-    // MARK: - Private
 
     private static var dropShadow: NSShadow {
         let shadow = NSShadow()

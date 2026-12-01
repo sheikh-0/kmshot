@@ -10,6 +10,8 @@ enum Tool: Int, CaseIterable {
 
 /// Shows the capture scaled by `zoom` and collects annotations in image
 /// point coordinates, so the final render is resolution-independent.
+/// Without an image the canvas is transparent and overlays a video player;
+/// each annotation then lives in a time span and shows only inside it.
 final class CanvasView: NSView, NSTextFieldDelegate {
     var tool: Tool = .arrow {
         didSet {
@@ -19,18 +21,32 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
     var onToolShortcut: ((Tool) -> Void)?
     var onCloseRequest: (() -> Void)?
-    private(set) var annotations: [Annotation] = []
+    /// Called before a new annotation starts (video: pause playback).
+    var onInteraction: (() -> Void)?
+    var onItemsChanged: (() -> Void)?
+    /// Gets keys the canvas doesn't handle itself; return true if consumed.
+    var onKey: ((NSEvent) -> Bool)?
+
+    private(set) var items: [TimedAnnotation] = []
+    var annotations: [Annotation] { items.map(\.annotation) }
     var isEditingText: Bool { textField != nil }
 
-    private let image: NSImage
+    /// Playhead; new annotations start here and only visible ones are drawn.
+    var currentTime: Double = 0 { didSet { if currentTime != oldValue { needsDisplay = true } } }
+    /// Where new annotations end (the video's duration; screenshots: forever).
+    var newItemEnd = Double.infinity
+    var selectedIndex: Int? { didSet { needsDisplay = true } }
+
+    private let image: NSImage?
     private let zoom: CGFloat
     private var draft: Annotation?
     private var textField: NSTextField?
+    private var textStartTime: Double = 0
 
-    init(image: NSImage, zoom: CGFloat) {
+    init(image: NSImage?, pointSize: CGSize, zoom: CGFloat) {
         self.image = image
         self.zoom = zoom
-        let size = CGSize(width: (image.size.width * zoom).rounded(), height: (image.size.height * zoom).rounded())
+        let size = CGSize(width: (pointSize.width * zoom).rounded(), height: (pointSize.height * zoom).rounded())
         super.init(frame: CGRect(origin: .zero, size: size))
     }
 
@@ -46,18 +62,45 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         let transform = NSAffineTransform()
         transform.scale(by: zoom)
         transform.concat()
-        image.draw(in: CGRect(origin: .zero, size: image.size))
-        annotations.forEach(AnnotationRenderer.draw)
+        image?.draw(in: CGRect(origin: .zero, size: image?.size ?? .zero))
+        for index in TimedAnnotation.visibleIndices(items, at: currentTime) {
+            AnnotationRenderer.draw(items[index].annotation)
+        }
         if let draft { AnnotationRenderer.draw(draft) }
+        drawSelection()
+    }
+
+    private func drawSelection() {
+        guard let selectedIndex, items.indices.contains(selectedIndex),
+              items[selectedIndex].isVisible(at: currentTime) else { return }
+        let box = NSBezierPath(rect: AnnotationRenderer.bounds(of: items[selectedIndex].annotation).insetBy(dx: -6, dy: -6))
+        box.lineWidth = 1.5 / zoom
+        box.setLineDash([4 / zoom, 3 / zoom], count: 2, phase: 0)
+        NSColor.white.setStroke()
+        box.stroke()
     }
 
     // MARK: - Editing
 
     func undo() {
         if isEditingText { cancelText(); return }
-        guard !annotations.isEmpty else { NSSound.beep(); return }
-        annotations.removeLast()
-        needsDisplay = true
+        guard !items.isEmpty else { NSSound.beep(); return }
+        items.removeLast()
+        if let selectedIndex, selectedIndex >= items.count { self.selectedIndex = nil }
+        changed()
+    }
+
+    func removeItem(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        items.remove(at: index)
+        selectedIndex = nil
+        changed()
+    }
+
+    func setSpan(at index: Int, start: Double, end: Double) {
+        guard items.indices.contains(index) else { return }
+        items[index] = TimedAnnotation(annotation: items[index].annotation, start: start, end: end)
+        changed()
     }
 
     func commitText() {
@@ -65,15 +108,26 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         let text = field.stringValue
         let origin = CGPoint(x: (field.frame.minX + 2) / zoom, y: field.frame.minY / zoom)
         removeTextField()
-        let annotation = Annotation.text(text, origin: origin)
-        if annotation.isMeaningful { annotations.append(annotation) }
+        add(.text(text, origin: origin), start: textStartTime)
         needsDisplay = true
+    }
+
+    private func add(_ annotation: Annotation, start: Double) {
+        guard annotation.isMeaningful else { return }
+        items.append(TimedAnnotation(annotation: annotation, start: start, end: max(newItemEnd, start)))
+        changed()
+    }
+
+    private func changed() {
+        needsDisplay = true
+        onItemsChanged?()
     }
 
     // MARK: - Mouse
 
     override func mouseDown(with event: NSEvent) {
         commitText()
+        onInteraction?()
         let p = imagePoint(of: event)
         switch tool {
         case .arrow: draft = .arrow(from: p, to: p)
@@ -94,7 +148,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let draft, draft.isMeaningful { annotations.append(draft) }
+        if let draft { add(draft, start: currentTime) }
         draft = nil
         needsDisplay = true
     }
@@ -110,7 +164,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
                let tool = Tool.allCases.first(where: { $0.shortcut == key }) {
                 onToolShortcut?(tool)
-            } else {
+            } else if onKey?(event) != true {
                 super.keyDown(with: event)
             }
         }
@@ -152,6 +206,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         addSubview(field)
         window?.makeFirstResponder(field)
         textField = field
+        textStartTime = currentTime
     }
 
     private func cancelText() {

@@ -1,12 +1,24 @@
 # KMshot
 
-A tiny menu-bar screenshot tool for macOS 14+ (Shottr-like, far fewer features):
+A tiny menu-bar screenshot and screen-recording tool for macOS 14+ (Shottr-like, far fewer features).
 
-1. Select an area, either by clicking KMshot in the Dock or by pressing **⌘⇧2**.
-2. You get **5 seconds** to open the menu or hover state you want captured.
+**Screenshots**
+
+1. Select an area, either by clicking KMshot in the Dock or by pressing **⇧⌘2**.
+2. You get **5 seconds** (configurable) to open the menu or hover state you want captured.
 3. The area is captured and **copied to the clipboard**.
 4. An editor opens with **fat red arrows**, **freehand** and **text**.
 5. **Closing the editor copies the annotated image**, ready to paste.
+
+**Recordings** (to show a sequence of steps)
+
+1. Press **⇧⌘1** (or right-click KMshot in the Dock → *Record Area*) and select an area.
+2. After the same countdown, the area is recorded until you press **⇧⌘1** again, click
+   **Stop**, or click KMshot in the Dock or menu bar.
+3. The editor opens with a **clickable timeline**. Scrub to a moment and draw. Each
+   annotation shows from that moment on, and you can drag its bar to change when it shows.
+4. **Closing the editor saves it as GIF, MP4 or MOV** (your choice in Settings) and
+   copies the file, ready to paste into Slack, Mail or Finder.
 
 <p align="center"><img src="docs/sample.png" width="480" alt="Sample annotations"></p>
 
@@ -20,6 +32,7 @@ A tiny menu-bar screenshot tool for macOS 14+ (Shottr-like, far fewer features):
 - [Updating](#updating)
 - [Uninstalling](#uninstalling)
 - [Use](#use)
+- [Settings](#settings)
 - [Privacy](#privacy) · [Support](#support) · [License](#license)
 
 ## Requirements
@@ -90,13 +103,13 @@ open ~/Applications/KMshot.app
 ### Option 3: Source tarball, no git
 
 ```bash
-curl -L https://github.com/sheikh-0/kmshot/archive/refs/tags/v1.0.2.tar.gz | tar xz
-cd kmshot-1.0.2
+curl -L https://github.com/sheikh-0/kmshot/archive/refs/tags/v2.0.0.tar.gz | tar xz
+cd kmshot-2.0.0
 ./build.sh --install
 open ~/Applications/KMshot.app
 ```
 
-Replace `v1.0.2` with any tag listed on the [tags page](https://github.com/sheikh-0/kmshot/tags).
+Replace `v2.0.0` with any tag listed on the [tags page](https://github.com/sheikh-0/kmshot/tags).
 
 ### Option 4: Copy a built app to another Mac
 
@@ -115,7 +128,8 @@ Copies made with `cp`/`rsync` over SSH or from a USB disk usually aren't quarant
 
 **1. Grant Screen Recording.** On the first capture, macOS asks for permission. Allow it
 under **System Settings → Privacy & Security → Screen & System Audio Recording**, then
-quit KMshot (menu-bar icon → *Quit KMshot*) and launch it again.
+quit KMshot (menu-bar icon → *Quit KMshot*) and launch it again. Recording uses the same
+permission.
 
 **2. Put it in the Dock (optional).** For Homebrew installs, `kmshot-setup` already did
 this. Otherwise, drag `KMshot.app` from `~/Applications` to the Dock. Clicking the Dock
@@ -176,23 +190,57 @@ tccutil reset ScreenCapture io.github.sheikh-0.kmshot
 
 ## Use
 
+### Screenshots
+
 | Step | How |
 |---|---|
-| Start | Click KMshot in the Dock / Launchpad / Spotlight, press **⌘⇧2**, or use the menu-bar icon → *Capture Area* |
+| Start | Click KMshot in the Dock / Launchpad / Spotlight, press **⇧⌘2**, or use the menu-bar icon → *Capture Area* |
 | Select | Drag. Esc / right-click / plain click cancels |
-| Wait | Dashed red frame and a 5 s countdown. Focus goes back to your app, so you can open menus or hover. Press ⌘⇧2 again to capture immediately, or choose *Cancel Pending Capture* from the menu |
+| Wait | Dashed red frame and a 5 s countdown. Focus goes back to your app, so you can open menus or hover. Press ⇧⌘2 again to capture immediately, or choose *Cancel Pending Capture* from the menu |
 | Capture | Copied to the clipboard right away; the editor opens |
 | Annotate | **A** arrow · **D** freehand · **T** text (click, type, Enter; Esc cancels) · **⌘Z** undo · **⌘C** copy without closing |
 | Finish | Close it any way (red button, ⌘W, Esc, Return, *Copy & Close*). The annotated image goes to the clipboard and focus returns to your previous app |
 
-The delay, hotkey, colours and sizes are constants in `Sources/Config.swift`; rebuild to
-apply changes. A selection is limited to one display. If another app already uses ⌘⇧2,
-KMshot says so at launch. You can still capture from the Dock or the menu bar.
+### Recordings
+
+| Step | How |
+|---|---|
+| Start | Press **⇧⌘1**, use the menu-bar icon → *Record Area*, or right-click KMshot in the Dock → *Record Area* |
+| Select & wait | Same as screenshots. Press ⇧⌘1 during the countdown to start right away |
+| Record | A red frame marks the area, with a **Stop** button and timer next to it. The mouse pointer is recorded; sound isn't. Recordings stop on their own after 10 minutes |
+| Stop | Press ⇧⌘1 again, click **Stop**, click the red menu-bar icon, or click KMshot in the Dock |
+| Annotate | Same tools as screenshots. **Space** plays/pauses, **← →** step one frame, click or drag the filmstrip to seek. An annotation starts at the playhead and lasts to the end. Its red bar under the filmstrip sets when it shows: drag the ends to trim it, drag the middle to move it, click it and press **⌫** to delete it |
+| Finish | Close it any way (red button, ⌘W, Esc, Return, *Save … & Copy*). The recording is saved to the recordings folder and the file is copied, so it pastes as an attachment. **Discard** (⌘⌫) closes without saving |
+
+GIFs are saved at 1× (normal, non-Retina) size and 12 fps, and stretches where nothing
+changes are merged, so they stay small. MP4 and MOV keep full Retina resolution.
+
+A selection is limited to one display. If another app already uses one of the shortcuts,
+KMshot says so at launch. You can pick another in Settings or use the Dock or menu bar.
+
+If you leave an editor open in the background and start a new capture, KMshot first
+finishes that editor as if you'd closed it. Screenshots are copied, recordings saved.
+
+## Settings
+
+Open them from the menu-bar icon → *Settings…* (or right-click the Dock icon).
+
+| Setting | Default |
+|---|---|
+| Delay before capture (screenshots and recordings), 0–30 s | 5 s |
+| Screenshot shortcut | ⇧⌘2 |
+| Recording shortcut | ⇧⌘1 (⇧⌘3/4/5 are macOS's own screenshot shortcuts) |
+| Save recordings as | GIF |
+| Save recordings to | `~/Movies/KMshot`. Unlike Desktop or Documents, this folder needs no extra macOS permission |
+
+Colours, sizes, frame rates and limits are constants in `Sources/Config.swift`; rebuild
+to change them.
 
 ## Privacy
 
-KMshot has no network code, telemetry or accounts. Captures exist only in memory and on
-your clipboard.
+KMshot has no network code, telemetry or accounts. Screenshots exist only in memory and
+on your clipboard. Recordings are written to a temporary file while you edit, then saved
+only to the folder you chose; discarded recordings are deleted.
 
 ## Support
 

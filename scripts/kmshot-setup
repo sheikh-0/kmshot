@@ -191,7 +191,7 @@ setup() {
   link_app "$app"
   [[ "$dock" == 1 ]] && pin_to_dock
   [[ "$login" == 1 ]] && start_login_service
-  log "Done. Click KMshot in the Dock or press ⌘⇧2 to capture."
+  log "Done. Click KMshot in the Dock or press ⇧⌘2 to capture, ⇧⌘1 to record (change them in Settings)."
   log "The first capture asks for Screen Recording permission; grant it, then quit and relaunch KMshot."
 }
 

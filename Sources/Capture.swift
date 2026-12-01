@@ -31,6 +31,20 @@ enum ScreenCapturer {
     /// Captures the requested area at native (Retina) resolution, leaving out
     /// KMshot's own windows.
     static func capture(_ request: CaptureRequest) async throws -> CGImage {
+        let (filter, local) = try await contentFilter(for: request)
+        let scale = CGFloat(filter.pointPixelScale)
+        let config = SCStreamConfiguration()
+        config.sourceRect = local
+        config.width = Int((local.width * scale).rounded())
+        config.height = Int((local.height * scale).rounded())
+        config.showsCursor = false
+        config.captureResolution = .best
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    /// The selection's display minus KMshot's on-screen windows, plus the
+    /// selection in display-local top-left coordinates (ScreenCaptureKit's `sourceRect`).
+    static func contentFilter(for request: CaptureRequest) async throws -> (SCContentFilter, CGRect) {
         let local = Geometry.displayLocalTopLeft(request.rect, screenFrame: request.screenFrame)
         guard local.width >= 1, local.height >= 1 else { throw CaptureError.emptyRect }
 
@@ -40,15 +54,6 @@ enum ScreenCapturer {
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownPID }
-        let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
-
-        let scale = CGFloat(filter.pointPixelScale)
-        let config = SCStreamConfiguration()
-        config.sourceRect = local
-        config.width = Int((local.width * scale).rounded())
-        config.height = Int((local.height * scale).rounded())
-        config.showsCursor = false
-        config.captureResolution = .best
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return (SCContentFilter(display: display, excludingWindows: ownWindows), local)
     }
 }

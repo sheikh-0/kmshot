@@ -1,9 +1,20 @@
 import AppKit
 
+/// An open editor window that a new capture can wrap up.
+@MainActor
+protocol CaptureEditor: AnyObject {
+    /// Finish as if the user had closed the window (copy / save), without
+    /// waiting for them. Called when a new capture starts.
+    func finishForNewCapture()
+    /// A background save failed and the user should see the editor again.
+    var needsAttention: Bool { get }
+    func show()
+}
+
 /// Annotation window. However it is closed, the annotated image ends up on
 /// the clipboard.
 @MainActor
-final class EditorController: NSObject, NSWindowDelegate {
+final class EditorController: NSObject, NSWindowDelegate, CaptureEditor {
     private let base: CGImage
     private let pointSize: CGSize
     private let window: EditorWindow
@@ -20,7 +31,7 @@ final class EditorController: NSObject, NSWindowDelegate {
                           height: visibleFrame.height - 2 * Config.editorMargin
                               - Config.toolbarHeight - Config.titleBarAllowance)
         let zoom = Geometry.fitZoom(content: pointSize, into: room)
-        canvas = CanvasView(image: NSImage(cgImage: image, size: pointSize), zoom: zoom)
+        canvas = CanvasView(image: NSImage(cgImage: image, size: pointSize), pointSize: pointSize, zoom: zoom)
         toolPicker = NSSegmentedControl(labels: Tool.allCases.map(\.label), trackingMode: .selectOne,
                                         target: nil, action: nil)
 
@@ -46,6 +57,9 @@ final class EditorController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(canvas)
     }
+
+    func finishForNewCapture() { window.close() }       // windowWillClose copies
+    var needsAttention: Bool { false }
 
     // MARK: - NSWindowDelegate
 

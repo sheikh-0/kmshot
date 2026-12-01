@@ -46,3 +46,43 @@ enum Geometry {
                 offset(base, -hw), offset(base, -sw), offset(from, -tw)]
     }
 }
+
+extension Geometry {
+    static func boundingBox(_ points: [CGPoint]) -> CGRect {
+        guard let first = points.first else { return .null }
+        return points.dropFirst().reduce(CGRect(origin: first, size: .zero)) {
+            $0.union(CGRect(origin: $1, size: .zero))
+        }
+    }
+
+    /// Pixel size for a video of `points` at `scale`: scaled down to fit
+    /// `maxDimension` on the longest side, then rounded down to even numbers
+    /// (H.264 needs even dimensions).
+    static func evenPixelSize(points: CGSize, scale: CGFloat, maxDimension: CGFloat) -> CGSize {
+        let width = points.width * scale, height = points.height * scale
+        guard width > 0, height > 0 else { return CGSize(width: 2, height: 2) }
+        let k = min(1, maxDimension / max(width, height))
+        func even(_ v: CGFloat) -> CGFloat { max(2, (v * k / 2).rounded(.down) * 2) }
+        return CGSize(width: even(width), height: even(height))
+    }
+
+    /// Timeline mapping between a track rect's x and a time in [0, duration].
+    static func timelineTime(x: CGFloat, track: CGRect, duration: Double) -> Double {
+        guard track.width > 0, duration > 0 else { return 0 }
+        let fraction = min(max((x - track.minX) / track.width, 0), 1)
+        return Double(fraction) * duration
+    }
+
+    static func timelineX(time: Double, track: CGRect, duration: Double) -> CGFloat {
+        guard duration > 0 else { return track.minX }
+        return track.minX + track.width * CGFloat(min(max(time / duration, 0), 1))
+    }
+
+    /// Keeps a span inside [0, duration] and at least `minLength` long.
+    static func clampSpan(start: Double, end: Double, duration: Double, minLength: Double) -> (start: Double, end: Double) {
+        let length = min(minLength, duration)
+        let s = min(max(start, 0), max(duration - length, 0))
+        let e = min(max(end, s + length), duration)
+        return (s, e)
+    }
+}
